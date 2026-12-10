@@ -1,0 +1,15 @@
+{
+    "manufacturer": {
+        "name": "{{COMPANY}}",
+        "url": "TODO-manufacturer-url",
+        "address": "TODO-postal-address"
+    },
+    "security_contact": "TODO-security-contact",
+    "vulnerability_disclosure_policy": "SECURITY.md",
+    "support_period_end": "TODO-YYYY-MM-DD",
+    "support_period_justification": "",
+    "licences": {
+        "product": "LicenseRef-Proprietary",
+        "JUCE": "LicenseRef-JUCE-Commercial"
+    }
+}
