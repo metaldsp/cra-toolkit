@@ -1,4 +1,5 @@
 {
+    "kind": "library",
     "manufacturer": {
         "name": "{{COMPANY}}",
         "url": "TODO-manufacturer-url",
@@ -9,7 +10,6 @@
     "support_period_end": "TODO-YYYY-MM-DD",
     "support_period_justification": "",
     "licences": {
-        "product": "LicenseRef-Proprietary",
-        "JUCE": "LicenseRef-JUCE-Commercial"
+        "product": "LicenseRef-Proprietary"
     }
 }

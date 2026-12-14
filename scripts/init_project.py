@@ -2,15 +2,16 @@
 # SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 # SPDX-License-Identifier: MIT
 
-"""Set up CRA compliance files in a JUCE plugin project from the toolkit templates.
+"""Set up CRA compliance files in a JUCE plugin or a library project from the toolkit templates.
 
-Copies templates/ into the project (the SECURITY.md and docs/cra texts are written for plugins;
-review them for a library), filling in the product, company, copyright and licences, and pins
-the toolkit to its current commit in cmake/cra-toolkit.cmake. Existing files are never
+Copies templates/common/ and templates/<kind>/ into the project (kind: plugin, the default, or
+library), filling in the product, company, copyright and licences, and pins the toolkit to its
+current commit in cmake/cra-toolkit.cmake. Existing files are never
 overwritten: re-run it safely to add templates introduced by newer toolkit versions.
 
   python3 -I /path/to/cra-toolkit/scripts/init_project.py \\
-      --project-root . --product MyPlugin --company MetalDSP --copyright "2026 Jane Doe"
+      --project-root . --product MyPlugin --company MetalDSP --copyright "2026 Jane Doe" \\
+      [--kind library]
 
 Then wire the CMake functions into the project; see "Adopting the toolkit" in README.md.
 """
@@ -18,7 +19,6 @@ Then wire the CMake functions into the project; see "Adopting the toolkit" in RE
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import subprocess
 import sys
@@ -38,7 +38,7 @@ def main() -> int:
     parser.add_argument("--build-license", default="CC0-1.0",
                         help="SPDX licence of the generated CMake file (default: %(default)s)")
     parser.add_argument("--kind", choices=["plugin", "library"], default="plugin",
-                        help="product kind: a library (delivered as source) has no JUCE licence entry")
+                        help="plugin: a JUCE plugin (default). library: delivered as source and used by products")
     parser.add_argument("--toolkit-sha", help="commit to pin (default: the toolkit's current HEAD)")
     args = parser.parse_args()
 
@@ -55,19 +55,16 @@ def main() -> int:
     }
 
     root = args.project_root.resolve()
-    for template in sorted(p for p in TEMPLATES.rglob("*") if p.is_file()):
-        target = root / template.relative_to(TEMPLATES)
+    sources = [TEMPLATES / "common", TEMPLATES / args.kind]
+    for base, template in sorted(((b, p) for b in sources for p in b.rglob("*") if p.is_file()),
+                                 key=lambda item: item[1].relative_to(item[0])):
+        target = root / template.relative_to(base)
         if target.exists():
             print(f"kept     {target.relative_to(root)} (already exists)")
             continue
         text = template.read_text(encoding="utf-8")
         for key, value in values.items():
             text = text.replace(key, value)
-        if args.kind == "library" and template.name == "product.json":
-            info = json.loads(text)
-            info["kind"] = "library"
-            info["licences"].pop("JUCE", None)
-            text = json.dumps(info, indent=4) + "\n"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         print(f"created  {target.relative_to(root)}")

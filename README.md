@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # MetalDSP CRA Toolkit
 
-Shared tooling that keeps MetalDSP's JUCE plugins compliant with the EU Cyber Resilience Act
+Shared tooling that keeps MetalDSP's JUCE plugins and the libraries they use compliant with the EU Cyber Resilience Act
 (CRA, Regulation (EU) 2024/2847) from their first release:
 
 - **SBOM**: CycloneDX 1.6 SBOMs that meet BSI TR-03183-2, built from the plugin's real build
@@ -78,12 +78,23 @@ required in release mode), `reuse`.
    python3 -I libs/cra-toolkit/scripts/check.py --release  # on the release tag
    ```
 
-### Libraries
+### Plugins and Libraries
 
-For a library delivered as source (not a plugin), use `init_project.py --kind library` and wire
-`cra_write_library_sbom_manifest(PRODUCT_NAME ... COMPANY_NAME ... REQUIRES ...)` instead of
-`cra_write_sbom_manifest()`. See "Libraries" in [docs/sbom.md](docs/sbom.md). The `sbom` target
-and `check.py` work unchanged.
+The toolkit supports two kinds of product, set by `"kind"` in `cra/product.json`:
+
+| | Plugin (default) | Library |
+| --- | --- | --- |
+| What it is | a JUCE plugin, built into binaries | a library delivered as source, used by products |
+| Init | `init_project.py ...` | `init_project.py ... --kind library` |
+| SBOM function | `cra_write_sbom_manifest()` | `cra_write_library_sbom_manifest()` |
+| SBOM content | the plugin formats with SHA-512 hashes, JUCE's module graph and vendored code, shipped packages | the library with the SHA-512 of its `git archive`, shipped packages, `cra:requires` |
+| Hardening | `cra_enable_hardening(<plugin target>)` | on its own test executables; the product hardens its binary |
+| Templates | `templates/common` + `templates/plugin` | `templates/common` + `templates/library` |
+
+The `sbom` target and `check.py` work the same for both. A library keeps its toolkit setup
+behind `if(NOT COMMAND cra_add_package)` so a plugin that adds it as a dependency supplies the
+functions, and the library's own `cra_add_package()` calls then register in the plugin's SBOM. See
+"Libraries" in [docs/sbom.md](docs/sbom.md).
 
 ## What `check.py` Verifies
 
