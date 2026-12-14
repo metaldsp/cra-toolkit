@@ -84,7 +84,7 @@ def check_product_info(result: Result) -> dict:
         problems.append("SECURITY.md is missing")
     elif "TODO" in security.read_text(encoding="utf-8"):
         problems.append("SECURITY.md still contains TODO placeholders")
-    if info.get("licences", {}).get("JUCE") not in ("LicenseRef-JUCE-Commercial", "AGPL-3.0-only"):
+    if info.get("kind", "plugin") != "library" and info.get("licences", {}).get("JUCE") not in ("LicenseRef-JUCE-Commercial", "AGPL-3.0-only"):
         problems.append("cra/product.json licences.JUCE must record the JUCE licence actually used")
     result.add("product-info", not problems, "; ".join(problems))
     return info

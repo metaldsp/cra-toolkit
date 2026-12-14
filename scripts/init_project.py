@@ -65,6 +65,7 @@ def main() -> int:
             text = text.replace(key, value)
         if args.kind == "library" and template.name == "product.json":
             info = json.loads(text)
+            info["kind"] = "library"
             info["licences"].pop("JUCE", None)
             text = json.dumps(info, indent=4) + "\n"
         target.parent.mkdir(parents=True, exist_ok=True)

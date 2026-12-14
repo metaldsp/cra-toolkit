@@ -14,7 +14,8 @@ Library support:
   `cra:requires` for what the consumer supplies
 - `scan_vulns.py` adds a synthetic zlib to the negative control when the SBOM has none
 - `cra_enable_hardening()` accepts executables and INTERFACE libraries
-- `init_project.py --kind library` leaves the JUCE licence out of `cra/product.json`
+- `init_project.py --kind library` writes `"kind": "library"` to `cra/product.json` and leaves the JUCE
+  licence out; `check.py` then does not require it
 
 ## 0.1.0
 

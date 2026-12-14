@@ -78,7 +78,8 @@ generator. A Ninja build reports AUv3 as not built rather than inventing it.
 ## Libraries
 
 A library delivered as source (a header-only core, a JUCE module folder) is not a plugin: it has no
-JUCE SBOM, no plugin formats and no binary to hash. Call `cra_write_library_sbom_manifest()`
+JUCE SBOM, no plugin formats and no binary to hash. Set `"kind": "library"` in `cra/product.json` (`init_project.py --kind library` does), which drops the
+JUCE licence requirement. Call `cra_write_library_sbom_manifest()`
 instead of `cra_write_sbom_manifest()`. The manifest then has `product.kind = "library"`, and
 `generate_sbom.py` writes:
 
