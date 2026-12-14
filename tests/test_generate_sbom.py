@@ -239,5 +239,96 @@ class GeneratorTest(unittest.TestCase):
         self.assertTrue({c["bom-ref"] for c in sbom["components"]} <= refs)
 
 
+class LibraryTest(unittest.TestCase):
+    """A library delivered as source (product.kind == "library"): no JUCE SBOM, no plugin artefacts."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        self.dep = root / "libs" / "xsimd"
+        self.dep_sha = git_repo(self.dep)
+        self.project = root / "project"
+        (self.project / "build").mkdir(parents=True)
+        (self.project / "include").mkdir()
+        (self.project / "include" / "lib.hpp").write_text("// header\n")
+        self.project_sha = git_repo(self.project)
+        self.product_info = root / "product.json"
+        self.product_info.write_text(json.dumps(dict(PRODUCT_INFO, licences={"product": "LicenseRef-Proprietary"})))
+        toolkit_sha = subprocess.run(["git", "-C", str(TOOLKIT), "rev-parse", "HEAD"],
+                                     capture_output=True, text=True).stdout.strip()
+        self.manifest = {
+            "product": {"kind": "library", "name": "Lib", "version": "1.0.0", "product_name": "Lib",
+                        "company": "Example", "requires": ["juce_core"]},
+            "build": {"platform": "macos-arm64", "system": "Darwin", "processor": "arm64",
+                      "compiler": "Clang", "build_type": "Release", "generator": "Ninja",
+                      "source_dir": str(self.project), "binary_dir": str(self.project / "build")},
+            "packages": [{"name": "xsimd", "scope": "required", "version": "13.2.0",
+                          "git_sha": self.dep_sha, "repository": "xtensor-stack/xsimd",
+                          "license": "BSD-3-Clause", "source_dir": str(self.dep)},
+                         {"name": "Catch2", "scope": "excluded", "version": "3.8.1",
+                          "git_sha": "0" * 40, "repository": "catchorg/Catch2", "license": "",
+                          "source_dir": str(root / "missing")}],
+            "tools": {"cra_toolkit": {"version": "0", "git_sha": toolkit_sha, "source_dir": str(TOOLKIT)}},
+        }
+        self.manifest_path = root / "manifest.json"
+        self.output = root / "out.cdx.json"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def run_generator(self, *extra: str) -> subprocess.CompletedProcess:
+        self.manifest_path.write_text(json.dumps(self.manifest))
+        env = dict(os.environ)
+        env.pop("CRA_SBOM_STRICT", None)
+        return subprocess.run(
+            [sys.executable, "-I", str(GENERATOR), "--manifest", str(self.manifest_path),
+             "--product-info", str(self.product_info), "--output", str(self.output), *extra],
+            capture_output=True, text=True, env=env)
+
+    def sbom(self) -> dict:
+        return json.loads(self.output.read_text())
+
+    def test_library_is_the_product_and_lists_its_shipped_dependencies(self) -> None:
+        result = self.run_generator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sbom = self.sbom()
+        product = sbom["metadata"]["component"]
+        self.assertEqual((product["type"], product["name"]), ("library", "Lib"))
+        self.assertEqual([c["name"] for c in sbom["components"]], ["xsimd"])
+        depends = {d["ref"]: d["dependsOn"] for d in sbom["dependencies"]}
+        self.assertEqual(depends["product:lib"], ["pkg:xsimd"])
+
+    def test_source_archive_is_hashed_and_requirements_recorded(self) -> None:
+        self.run_generator()
+        product = self.sbom()["metadata"]["component"]
+        self.assertEqual(product["hashes"][0]["alg"], "SHA-512")
+        properties = {(p["name"], p["value"]) for p in product["properties"]}
+        self.assertIn(("cra:requires", "juce_core"), properties)
+        self.assertIn(("cra:sourceCommit", self.project_sha), properties)
+        self.assertIn(("cra:deliverable", "source"), properties)
+
+    def test_output_is_deterministic(self) -> None:
+        self.run_generator()
+        first = self.output.read_bytes()
+        self.run_generator()
+        self.assertEqual(first, self.output.read_bytes())
+
+    def test_shipped_dependencies_need_a_licence(self) -> None:
+        self.manifest["packages"][0]["license"] = ""
+        self.assertEqual(self.run_generator().returncode, 1)
+
+    def test_fails_when_checkout_differs_from_pin(self) -> None:
+        self.manifest["packages"][0]["git_sha"] = "0" * 40
+        result = self.run_generator()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CMake pins", result.stderr)
+
+    def test_strict_mode_rejects_placeholders(self) -> None:
+        info = dict(PRODUCT_INFO, security_contact="TODO-security-contact", licences={"product": "X"})
+        self.product_info.write_text(json.dumps(info))
+        self.assertEqual(self.run_generator().returncode, 0)
+        self.assertEqual(self.run_generator("--strict").returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,11 +14,28 @@
 include(CheckCXXCompilerFlag)
 include(CheckLinkerFlag)
 
+# Keywords by target type: an executable keeps its flags to itself, an INTERFACE library hands
+# them to its consumers, and any other library applies them and hands them on.
+function(_cra_hardening_keywords target compile_var link_var)
+    get_target_property(type ${target} TYPE)
+    if(type STREQUAL "EXECUTABLE")
+        set(${compile_var} PRIVATE PARENT_SCOPE)
+        set(${link_var} PRIVATE PARENT_SCOPE)
+    elseif(type STREQUAL "INTERFACE_LIBRARY")
+        set(${compile_var} INTERFACE PARENT_SCOPE)
+        set(${link_var} INTERFACE PARENT_SCOPE)
+    else()
+        set(${compile_var} PUBLIC PARENT_SCOPE)
+        set(${link_var} INTERFACE PARENT_SCOPE)
+    endif()
+endfunction()
+
 function(_cra_add_compile_flag target flag)
     string(MAKE_C_IDENTIFIER "CRA_HAS_${flag}" var)
     check_cxx_compiler_flag("${flag}" ${var})
     if(${var})
-        target_compile_options(${target} PUBLIC "${flag}")
+        _cra_hardening_keywords(${target} compile_scope link_scope)
+        target_compile_options(${target} ${compile_scope} "${flag}")
     endif()
 endfunction()
 
@@ -26,7 +43,8 @@ function(_cra_add_link_flag target flag)
     string(MAKE_C_IDENTIFIER "CRA_HAS_LINK_${flag}" var)
     check_linker_flag(CXX "${flag}" ${var})
     if(${var})
-        target_link_options(${target} INTERFACE "${flag}")
+        _cra_hardening_keywords(${target} compile_scope link_scope)
+        target_link_options(${target} ${link_scope} "${flag}")
     endif()
 endfunction()
 
@@ -44,7 +62,8 @@ function(cra_enable_hardening target)
     _cra_add_compile_flag(${target} -fstack-protector-strong)
 
     # FORTIFY_SOURCE needs optimisation; redefine it so a toolchain default does not clash.
-    target_compile_options(${target} PUBLIC
+    _cra_hardening_keywords(${target} compile_scope link_scope)
+    target_compile_options(${target} ${compile_scope}
         "$<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE;-D_FORTIFY_SOURCE=2>")
 
     if(CMAKE_SYSTEM_NAME MATCHES "Linux|BSD")

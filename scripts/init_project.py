@@ -4,7 +4,8 @@
 
 """Set up CRA compliance files in a JUCE plugin project from the toolkit templates.
 
-Copies templates/ into the project, filling in the product, company, copyright and licences, and pins
+Copies templates/ into the project (the SECURITY.md and docs/cra texts are written for plugins;
+review them for a library), filling in the product, company, copyright and licences, and pins
 the toolkit to its current commit in cmake/cra-toolkit.cmake. Existing files are never
 overwritten: re-run it safely to add templates introduced by newer toolkit versions.
 
@@ -17,6 +18,7 @@ Then wire the CMake functions into the project; see "Adopting the toolkit" in RE
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import subprocess
 import sys
@@ -35,6 +37,8 @@ def main() -> int:
                         help="SPDX licence of the generated docs and SECURITY.md (default: %(default)s)")
     parser.add_argument("--build-license", default="CC0-1.0",
                         help="SPDX licence of the generated CMake file (default: %(default)s)")
+    parser.add_argument("--kind", choices=["plugin", "library"], default="plugin",
+                        help="product kind: a library (delivered as source) has no JUCE licence entry")
     parser.add_argument("--toolkit-sha", help="commit to pin (default: the toolkit's current HEAD)")
     args = parser.parse_args()
 
@@ -59,6 +63,10 @@ def main() -> int:
         text = template.read_text(encoding="utf-8")
         for key, value in values.items():
             text = text.replace(key, value)
+        if args.kind == "library" and template.name == "product.json":
+            info = json.loads(text)
+            info["licences"].pop("JUCE", None)
+            text = json.dumps(info, indent=4) + "\n"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         print(f"created  {target.relative_to(root)}")

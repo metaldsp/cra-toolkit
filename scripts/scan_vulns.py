@@ -7,7 +7,7 @@
 A clean scan only means something if the scanner can match our components at all. JUCE's
 vendored libraries are C/C++ code identified by pkg:github purls and CPEs, which some scanners
 match poorly. So before trusting a clean result, this script scans a copy of the SBOM in which
-zlib is set to 1.2.11 (CVE-2018-25032). If the scanner reports nothing for that copy, the scan
+zlib is set to 1.2.11 (CVE-2018-25032), or added when the SBOM has no zlib. If the scanner reports nothing for that copy, the scan
 is inconclusive and the script fails.
 
 Findings with severity at or above --fail-on fail the run unless cra/vex.cdx.json records an
@@ -115,7 +115,14 @@ def make_control(sbom: dict) -> dict:
                 if key in component:
                     component[key] = component[key].replace(old, CONTROL_VERSION)
             return control
-    raise RuntimeError(f"the SBOM has no {CONTROL_LIBRARY} component to build the negative control from")
+    # No zlib in this SBOM (for example a library with a single dependency): the control adds
+    # one, which still proves the scanner can match C/C++ components of this kind.
+    control["components"].append({
+        "type": "library", "bom-ref": "control:zlib", "name": CONTROL_LIBRARY,
+        "version": CONTROL_VERSION, "purl": f"pkg:github/madler/zlib@{CONTROL_VERSION}",
+        "cpe": f"cpe:2.3:a:zlib:zlib:{CONTROL_VERSION}:*:*:*:*:*:*:*",
+    })
+    return control
 
 
 def load_vex(path: pathlib.Path) -> dict[str, dict]:

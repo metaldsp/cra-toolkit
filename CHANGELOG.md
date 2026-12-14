@@ -5,6 +5,17 @@ SPDX-License-Identifier: MIT
 
 # Changelog
 
+## 0.2.0
+
+Library support:
+
+- `cra_write_library_sbom_manifest()` and a library mode in `generate_sbom.py`: the library is the
+  product, with the SHA-512 of its `git archive`, its shipped dependencies as components and
+  `cra:requires` for what the consumer supplies
+- `scan_vulns.py` adds a synthetic zlib to the negative control when the SBOM has none
+- `cra_enable_hardening()` accepts executables and INTERFACE libraries
+- `init_project.py --kind library` leaves the JUCE licence out of `cra/product.json`
+
 ## 0.1.0
 
 First version, licensed under MIT:

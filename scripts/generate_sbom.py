@@ -2,7 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 # SPDX-License-Identifier: MIT
 
-"""Generate a CycloneDX 1.6 SBOM for a JUCE plugin (EU Cyber Resilience Act, BSI TR-03183-2).
+"""Generate a CycloneDX 1.6 SBOM for a JUCE plugin or a source library (EU Cyber Resilience Act,
+BSI TR-03183-2).
+
+A manifest with product.kind "library" (written by cra_write_library_sbom_manifest()) produces the
+SBOM of a library delivered as source: no JUCE SBOM, no plugin artefacts. Everything below
+describes the default plugin mode.
 
 Inputs:
   * the configure-time manifest written by cmake/CraSbom.cmake (build/sbom/manifest.json)
@@ -311,6 +316,118 @@ def check_toolkit(manifest: dict, strict: bool, errors: list[str], warnings: lis
     return {"version": toolkit.get("version", TOOL_VERSION), "git_sha": actual or pinned}
 
 
+def source_identity(manifest: dict, warnings: list[str]) -> tuple[pathlib.Path, str, bool, dt.datetime]:
+    """The product's source directory, commit, dirty flag and the deterministic SBOM timestamp."""
+    source_dir = pathlib.Path(manifest["build"]["source_dir"])
+    commit = git(source_dir, "rev-parse", "HEAD")
+    dirty = bool(git(source_dir, "status", "--porcelain", "--untracked-files=no"))
+    if "SOURCE_DATE_EPOCH" in os.environ:
+        timestamp = dt.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), dt.UTC)
+    else:
+        timestamp = dt.datetime.fromtimestamp(int(git(source_dir, "log", "-1", "--format=%ct")), dt.UTC)
+    if dirty:
+        warnings.append("the source tree has uncommitted changes: this SBOM does not match a commit")
+    return source_dir, commit, dirty, timestamp
+
+
+def manufacturer_block(product_info: dict, strict: bool, errors: list[str], warnings: list[str]) -> dict:
+    manufacturer = {"name": product_info["manufacturer"]["name"]}
+    contact_email = product_info["security_contact"]
+    url = product_info["manufacturer"].get("url", "")
+    if url and not url.startswith("TODO"):
+        manufacturer["url"] = [url]
+    if contact_email and not contact_email.startswith("TODO"):
+        manufacturer["contact"] = [{"name": "Security contact", "email": contact_email}]
+    for key in ("security_contact", "support_period_end"):
+        if str(product_info.get(key, "")).startswith("TODO"):
+            (errors if strict else warnings).append(f"cra/product.json: {key} is still a placeholder")
+    if str(url).startswith("TODO"):
+        (errors if strict else warnings).append("cra/product.json: manufacturer.url is still a placeholder")
+    return manufacturer
+
+
+def source_archive_hash(source_dir: pathlib.Path, commit: str) -> str:
+    """SHA-512 of `git archive --format=tar <commit>`: the deliverable of a source library.
+    git archive is reproducible: entries and timestamps come from the commit."""
+    result = subprocess.run(["git", "-C", str(source_dir), "archive", "--format=tar", commit],
+                            capture_output=True, check=False)
+    if result.returncode != 0:
+        raise SbomError(f"git archive failed in {source_dir}: {result.stderr.decode().strip()}")
+    return hashlib.sha512(result.stdout).hexdigest()
+
+
+def build_library_sbom(args: argparse.Namespace, manifest: dict, product_info: dict
+                       ) -> tuple[dict, list[str], list[str]]:
+    """SBOM of a library delivered as source (product.kind == "library").
+
+    The library is the product. Its shipped dependencies are the packages added with
+    cra_add_package(). Things the library only requires from its consumer (for example JUCE
+    modules) are recorded as cra:requires properties, not as components: the consuming product
+    ships them and lists them in its own SBOM."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    toolkit = check_toolkit(manifest, args.strict, errors, warnings)
+    required = check_packages(manifest)
+    for package in required.values():
+        if not package.get("license"):
+            errors.append(f"cra_add_package({package['name']}): LICENSE is required for shipped packages")
+
+    product = manifest["product"]
+    name, version = product["name"], product["version"]
+    product_ref = f"product:{name.lower()}"
+    source_dir, commit, dirty, timestamp = source_identity(manifest, warnings)
+    licence = product_info["licences"]["product"]
+
+    components = [cpm_component(required[n]) for n in sorted(required)]
+    dependencies = [{"ref": product_ref, "dependsOn": sorted(c["bom-ref"] for c in components)}]
+    dependencies += [{"ref": c["bom-ref"], "dependsOn": []} for c in components]
+    dependencies.sort(key=lambda d: d["ref"])
+
+    platform = manifest["build"]["platform"]
+    serial = uuid.uuid5(SERIAL_NAMESPACE, f"{name}|{version}|{platform}|{commit}|{dirty}")
+    properties = bsi_properties(executable=False, filename=None, effective_licence=licence) + [
+        {"name": "cra:deliverable", "value": "source"},
+        {"name": "cra:hashedFile", "value": f"git archive --format=tar {commit}"},
+        {"name": "cra:sourceCommit", "value": commit},
+        {"name": "cra:sourceDirty", "value": str(dirty).lower()},
+        {"name": "cra:supportPeriodEnd", "value": product_info["support_period_end"]},
+    ] + [{"name": "cra:requires", "value": item} for item in product.get("requires", [])]
+    metadata_component = {
+        "type": "library",
+        "bom-ref": product_ref,
+        "name": name,
+        "version": version,
+        "description": f"{product['product_name']} library, delivered as source",
+        "supplier": {"name": product_info["manufacturer"]["name"]},
+        "licenses": [{"expression": licence, "acknowledgement": "concluded"}],
+        "purl": f"pkg:generic/{product['company'].lower()}/{name.lower()}@{version}",
+        "hashes": [{"alg": "SHA-512", "content": source_archive_hash(source_dir, commit)}],
+        "properties": sorted(properties, key=lambda p: (p["name"], p["value"])),
+    }
+    sbom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "serialNumber": f"urn:uuid:{serial}",
+        "version": 1,
+        "metadata": {
+            "timestamp": timestamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "lifecycles": [{"phase": "build"}],
+            "tools": {"components": tool_components(manifest, toolkit)},
+            "manufacturer": manufacturer_block(product_info, args.strict, errors, warnings),
+            "component": metadata_component,
+            "properties": [
+                {"name": "cra:buildType", "value": manifest["build"]["build_type"] or "multi-config"},
+                {"name": "cra:compiler", "value": manifest["build"]["compiler"]},
+                {"name": "cra:platform", "value": platform},
+            ],
+        },
+        "components": sorted(components, key=lambda c: c["bom-ref"]),
+        "dependencies": dependencies,
+    }
+    errors.extend(validate(sbom, warnings))
+    return sbom, errors, warnings
+
+
 def build_sbom(args: argparse.Namespace) -> tuple[dict, list[str], list[str]]:
     """Returns (sbom, errors, warnings). Errors make the SBOM wrong; warnings are known gaps."""
     errors: list[str] = []
@@ -318,6 +435,8 @@ def build_sbom(args: argparse.Namespace) -> tuple[dict, list[str], list[str]]:
 
     manifest = load_json(args.manifest, "SBOM manifest (run cmake configure first)")
     product_info = load_json(args.product_info, "product info")
+    if manifest["product"].get("kind", "plugin") == "library":
+        return build_library_sbom(args, manifest, product_info)
     toolkit = check_toolkit(manifest, args.strict, errors, warnings)
     required = check_packages(manifest)
     if "JUCE" not in required:
@@ -466,30 +585,10 @@ def build_sbom(args: argparse.Namespace) -> tuple[dict, list[str], list[str]]:
     dependencies.sort(key=lambda d: d["ref"])
 
     # Deterministic identity and timestamp.
-    source_dir = pathlib.Path(manifest["build"]["source_dir"])
-    commit = git(source_dir, "rev-parse", "HEAD")
-    dirty = bool(git(source_dir, "status", "--porcelain", "--untracked-files=no"))
-    if "SOURCE_DATE_EPOCH" in os.environ:
-        timestamp = dt.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), dt.UTC)
-    else:
-        timestamp = dt.datetime.fromtimestamp(int(git(source_dir, "log", "-1", "--format=%ct")), dt.UTC)
+    _, commit, dirty, timestamp = source_identity(manifest, warnings)
     platform = manifest["build"]["platform"]
     serial = uuid.uuid5(SERIAL_NAMESPACE, f"{name}|{version}|{platform}|{commit}|{dirty}")
-    if dirty:
-        warnings.append("the source tree has uncommitted changes: this SBOM does not match a commit")
-
-    manufacturer = {"name": product_info["manufacturer"]["name"]}
-    contact_email = product_info["security_contact"]
-    url = product_info["manufacturer"].get("url", "")
-    if url and not url.startswith("TODO"):
-        manufacturer["url"] = [url]
-    if contact_email and not contact_email.startswith("TODO"):
-        manufacturer["contact"] = [{"name": "Security contact", "email": contact_email}]
-    for key in ("security_contact", "support_period_end"):
-        if str(product_info.get(key, "")).startswith("TODO"):
-            (errors if args.strict else warnings).append(f"cra/product.json: {key} is still a placeholder")
-    if str(url).startswith("TODO"):
-        (errors if args.strict else warnings).append("cra/product.json: manufacturer.url is still a placeholder")
+    manufacturer = manufacturer_block(product_info, args.strict, errors, warnings)
 
     metadata_component = {
         "type": "application",

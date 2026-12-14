@@ -94,5 +94,20 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self.scan(FAKE_FINDINGS=findings).returncode, 0)
 
 
+class ControlTest(unittest.TestCase):
+    def test_control_is_added_when_the_sbom_has_no_zlib(self) -> None:
+        sys.path.insert(0, str(SCANNER.parent))
+        try:
+            import scan_vulns
+        finally:
+            sys.path.pop(0)
+        sbom = {"components": [{"name": "xsimd", "version": "13.2.0"}]}
+        control = scan_vulns.make_control(sbom)
+        self.assertEqual([c["name"] for c in sbom["components"]], ["xsimd"])
+        zlib = next(c for c in control["components"] if c["name"] == "zlib")
+        self.assertEqual(zlib["version"], "1.2.11")
+        self.assertIn("1.2.11", zlib["purl"])
+
+
 if __name__ == "__main__":
     unittest.main()

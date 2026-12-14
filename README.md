@@ -78,6 +78,13 @@ required in release mode), `reuse`.
    python3 -I libs/cra-toolkit/scripts/check.py --release  # on the release tag
    ```
 
+### Libraries
+
+For a library delivered as source (not a plugin), use `init_project.py --kind library` and wire
+`cra_write_library_sbom_manifest(PRODUCT_NAME ... COMPANY_NAME ... REQUIRES ...)` instead of
+`cra_write_sbom_manifest()`. See "Libraries" in [docs/sbom.md](docs/sbom.md). The `sbom` target
+and `check.py` work unchanged.
+
 ## What `check.py` Verifies
 
 | Check | Fails when |

@@ -75,8 +75,34 @@ ASIO only on Windows), so each release has one SBOM per platform build:
 `sbom/<version>/<product>-<version>-<platform>.cdx.json`. AUv3 is built only by the Xcode
 generator. A Ninja build reports AUv3 as not built rather than inventing it.
 
+## Libraries
+
+A library delivered as source (a header-only core, a JUCE module folder) is not a plugin: it has no
+JUCE SBOM, no plugin formats and no binary to hash. Call `cra_write_library_sbom_manifest()`
+instead of `cra_write_sbom_manifest()`. The manifest then has `product.kind = "library"`, and
+`generate_sbom.py` writes:
+
+- the library as the product component, with the SHA-512 of `git archive --format=tar <commit>`
+  (reproducible: it comes from the commit) and the commit in `cra:sourceCommit`
+- every shipped `cra_add_package()` dependency as a component, each needing a `LICENSE`
+- `cra:requires` properties for what the library needs from its consumer and does not ship, such
+  as JUCE modules
+
+**As a dependency of a plugin.** When a plugin adds a library with `cra_add_package()`, the plugin's
+SBOM lists the library as a package. If the library adds its own dependencies with
+`cra_add_package()` when it is not the top-level project, those register in the plugin's SBOM too,
+so the plugin's SBOM stays complete. A library therefore guards its toolkit setup with
+`if(NOT COMMAND cra_add_package)` and its tests with `PROJECT_IS_TOP_LEVEL`. Plugin mode records
+the library as a single package with no `cra:requires`, and does not read the library's own SBOM.
+
+**Hardening.** `cra_enable_hardening()` also takes executables (flags stay private) and INTERFACE
+libraries (flags go to consumers). A header-only library should not impose flags on consumers:
+apply them to its own test executables, and the consuming plugin applies them to the code it
+builds.
+
 ## Known Gaps
 
+- **Library hashes** cover a `git archive` of the commit, not a release tarball or any installer.
 - **Hashes** cover the plugin executables, not installer archives. Pass the shipped archives
   once release packaging exists.
 - **Vendored libraries** are compiled into the plugin, not shipped as separate files. They have
